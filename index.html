@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tuner">
+<meta name="theme-color" content="#0e1216">
+<title>Pocket Tuner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one-screen instrument panel — dial on top, note readout, string row, controls at the thumb. */
+:root{
+  --bg:#f2f4f6; --surface:#ffffff; --fg:#141a20; --muted:#5d6975; --line:#d3d9e0;
+  --accent:#b97a0e; --good:#1c9455; --needle:#141a20;
+  --display:"Sora",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0e1216; --surface:#161c22; --fg:#e8edf2; --muted:#8996a3; --line:#2a333c;
+  --accent:#e3a940; --good:#3fd184; --needle:#e8edf2; color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);color:var(--fg);font:15px/1.4 var(--display);
+  padding:env(safe-area-inset-top,0px) max(16px,env(safe-area-inset-right,0px)) env(safe-area-inset-bottom,0px) max(16px,env(safe-area-inset-left,0px));
+  -webkit-tap-highlight-color:transparent;
+}
+.app{max-width:440px;margin:0 auto;min-height:100%;display:flex;flex-direction:column;gap:18px;padding-block:16px 20px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:17px;font-weight:700;margin:0;letter-spacing:.01em}
+.cal{display:flex;align-items:center;gap:6px;font:500 13px var(--mono);color:var(--muted)}
+.cal output{min-width:76px;text-align:center;color:var(--fg);font-variant-numeric:tabular-nums}
+.icon-btn{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:500 18px var(--mono);cursor:pointer;display:grid;place-items:center}
+
+.modes{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-inline:-2px;padding:2px}
+.modes::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:7px 13px;font:500 13px var(--display);cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+
+.dial{width:100%;max-width:100%;height:auto;display:block}
+.dial .tick{stroke:var(--line);stroke-width:2;stroke-linecap:round}
+.dial .tick.major{stroke:var(--muted);stroke-width:2.5}
+.dial .lbl{fill:var(--muted);font:500 11px var(--mono);text-anchor:middle}
+.dial .band{fill:none;stroke:var(--good);stroke-width:10;opacity:.22}
+.dial .needle{stroke:var(--needle);stroke-width:3;stroke-linecap:round;transition:stroke .2s}
+.dial .hub{fill:var(--needle)}
+.state-good .dial .needle{stroke:var(--good)}
+.state-good .dial .band{opacity:.55}
+.idle .dial .needle{opacity:.25}
+
+.readout{display:grid;justify-items:center;gap:4px;margin-top:-6px}
+.note{font:700 clamp(84px,28vw,120px)/1 var(--display);letter-spacing:-.04em;display:flex;align-items:flex-start;transition:color .2s}
+.note sup{font-size:.28em;font-weight:500;color:var(--muted);margin:.35em 0 0 .06em;letter-spacing:0}
+.state-good .note{color:var(--good)}
+.state-off .note{color:var(--accent)}
+.idle .note{color:var(--line)}
+.meta{display:flex;gap:18px;font:500 14px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.meta b{color:var(--fg);font-weight:500}
+.hint{font-size:14px;font-weight:500;min-height:1.4em;color:var(--muted)}
+.state-good .hint{color:var(--good)}
+.state-off .hint{color:var(--accent)}
+
+.strings{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.str{min-width:48px;padding:9px 8px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:500 15px var(--display);cursor:pointer;display:grid;gap:1px;justify-items:center}
+.str small{font:400 10px var(--mono);color:var(--muted)}
+.str.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.state-good .str.on{border-color:var(--good);box-shadow:0 0 0 1px var(--good) inset}
+.strings.tines{flex-wrap:nowrap;gap:3px;align-items:flex-start}
+.str.tine{flex:1 1 0;min-width:0;padding:0 0 7px;border-radius:2px 2px 9px 9px;align-content:end;font-size:12px;gap:0;
+  background:linear-gradient(to right,var(--surface),var(--bg) 55%,var(--surface))}
+.str.tine small{font-size:9px}
+.strings-note{text-align:center;font-size:12px;color:var(--muted);margin:-8px 0 0}
+
+.level{height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.level i{display:block;height:100%;width:0;background:var(--muted);transition:width .08s linear}
+
+.spacer{flex:1}
+.go{width:100%;padding:16px;border-radius:16px;border:0;background:var(--fg);color:var(--bg);font:700 16px var(--display);cursor:pointer}
+.go.live{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.msg{font-size:13px;color:var(--accent);text-align:center;margin:0;min-height:1em}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main class="app idle" id="app">
+  <header>
+    <h1>Pocket Tuner</h1>
+    <div class="cal" aria-label="Reference pitch">
+      <button class="icon-btn" id="calDown" aria-label="Lower reference pitch">−</button>
+      <output id="calOut">A4 440</output>
+      <button class="icon-btn" id="calUp" aria-label="Raise reference pitch">+</button>
+    </div>
+  </header>
+
+  <nav class="modes" id="modes" aria-label="Instrument"></nav>
+
+  <svg class="dial" id="dial" viewBox="0 0 320 178" aria-hidden="true"></svg>
+
+  <section class="readout" aria-live="polite">
+    <div class="note" id="note">–</div>
+    <div class="meta"><span><b id="cents">±0</b> ¢</span><span><b id="freq">—</b> Hz</span></div>
+    <div class="hint" id="hint">Tap Start and play a note</div>
+  </section>
+
+  <div class="strings" id="strings"></div>
+  <p class="strings-note" id="stringsNote" hidden>Tap a string to hear its pitch</p>
+
+  <div class="spacer"></div>
+  <div class="level" aria-hidden="true"><i id="level"></i></div>
+  <p class="msg" id="msg"></p>
+  <button class="go" id="go">Start listening</button>
+</main>
+
+<script>
+(() => {
+  const NAMES = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+  const MODES = {
+    chromatic: { label: 'Chromatic', strings: null },
+    guitar:    { label: 'Guitar',    strings: [40,45,50,55,59,64] },
+    bass:      { label: 'Bass',      strings: [28,33,38,43] },
+    ukulele:   { label: 'Ukulele',   strings: [67,60,64,69] },
+    violin:    { label: 'Violin',    strings: [55,62,69,76] },
+    kalimba:   { label: 'Kalimba (C)', strings: [60,62,64,65,67,69,71,72,74,76,77,79,81,83,84,86,88],
+                 tines: [86,83,79,76,72,69,65,62,60,64,67,71,74,77,81,84,88] },
+  };
+  const $ = id => document.getElementById(id);
+  const app = $('app');
+
+  const store = {
+    get(k, d){ try { const v = localStorage.getItem('tuner.'+k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v){ try { localStorage.setItem('tuner.'+k, JSON.stringify(v)); } catch {} }
+  };
+  let a4 = store.get('a4', 440);
+  let mode = MODES[store.get('mode','chromatic')] ? store.get('mode','chromatic') : 'chromatic';
+
+  const midiToFreq = m => a4 * Math.pow(2, (m - 69) / 12);
+  const noteName = m => NAMES[((m % 12) + 12) % 12];
+  const octave = m => Math.floor(m / 12) - 1;
+
+  // ---------- Dial ----------
+  const CX = 160, CY = 166, R = 140, SPAN = 68; // ±50 cents → ±68°
+  const ang = c => (Math.max(-50, Math.min(50, c)) / 50) * SPAN;
+  const pt = (deg, r) => { const a = deg * Math.PI / 180; return [CX + r * Math.sin(a), CY - r * Math.cos(a)]; };
+  (function drawDial(){
+    const svg = $('dial'); let s = '';
+    const [bx0, by0] = pt(ang(-5), R - 12), [bx1, by1] = pt(ang(5), R - 12);
+    s += `<path class="band" d="M${bx0} ${by0} A${R-12} ${R-12} 0 0 1 ${bx1} ${by1}"/>`;
+    for (let c = -50; c <= 50; c += 5) {
+      const major = c % 25 === 0;
+      const [x0, y0] = pt(ang(c), R - (major ? 20 : 12)), [x1, y1] = pt(ang(c), R - 4);
+      s += `<line class="tick${major ? ' major' : ''}" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/>`;
+      if (major) { const [lx, ly] = pt(ang(c), R + 10); s += `<text class="lbl" x="${lx}" y="${ly + 4}">${c > 0 ? '+' + c : c}</text>`; }
+    }
+    s += `<line class="needle" id="needle" x1="${CX}" y1="${CY}" x2="${CX}" y2="${CY - R + 22}"/>`;
+    s += `<circle class="hub" cx="${CX}" cy="${CY}" r="6"/>`;
+    svg.innerHTML = s;
+  })();
+  const needle = $('needle');
+  const setNeedle = c => needle.setAttribute('transform', `rotate(${ang(c)} ${CX} ${CY})`);
+  setNeedle(0);
+
+  // ---------- Controls ----------
+  function renderCal(){ $('calOut').textContent = `A4 ${a4}`; }
+  $('calDown').onclick = () => { a4 = Math.max(415, a4 - 1); store.set('a4', a4); renderCal(); renderStrings(); };
+  $('calUp').onclick   = () => { a4 = Math.min(466, a4 + 1); store.set('a4', a4); renderCal(); renderStrings(); };
+  renderCal();
+
+  function renderModes(){
+    const nav = $('modes'); nav.textContent = '';
+    for (const [k, m] of Object.entries(MODES)) {
+      const b = document.createElement('button');
+      b.className = 'chip'; b.textContent = m.label; b.setAttribute('aria-pressed', k === mode);
+      b.onclick = () => { mode = k; store.set('mode', k); renderModes(); renderStrings(); targetMidi = null; };
+      nav.appendChild(b);
+    }
+  }
+  function renderStrings(){
+    const wrap = $('strings'); wrap.textContent = '';
+    const list = MODES[mode].strings;
+    $('stringsNote').hidden = !list;
+    wrap.classList.toggle('tines', !!MODES[mode].tines);
+    if (!list) return;
+    if (MODES[mode].tines) {
+      $('stringsNote').textContent = 'Tap a tine to hear its pitch';
+      MODES[mode].tines.forEach(m => {
+        const b = document.createElement('button');
+        b.className = 'str tine'; b.dataset.midi = m;
+        b.style.height = (54 + (88 - m) * 2.6) + 'px';
+        b.setAttribute('aria-label', noteName(m) + octave(m));
+        b.innerHTML = `<span></span><small></small>`;
+        b.firstChild.textContent = noteName(m);
+        b.lastChild.textContent = octave(m);
+        b.onclick = () => playRef(m);
+        wrap.appendChild(b);
+      });
+      return;
+    }
+    $('stringsNote').textContent = 'Tap a string to hear its pitch';
+    list.forEach(m => {
+      const b = document.createElement('button');
+      b.className = 'str'; b.dataset.midi = m;
+      b.innerHTML = `<span></span><small></small>`;
+      b.firstChild.textContent = noteName(m) + octave(m);
+      b.lastChild.textContent = midiToFreq(m).toFixed(1);
+      b.onclick = () => playRef(m);
+      wrap.appendChild(b);
+    });
+  }
+  renderModes(); renderStrings();
+
+  // ---------- Audio ----------
+  let ctx, stream, analyser, buf, sr, raf, wakeLock, live = false;
+  let hist = [], smooth = 0, targetMidi = null, lastHeard = 0, lastTick = 0;
+
+  function getCtx(){ ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); return ctx; }
+
+  function playRef(m){
+    const c = getCtx(); c.resume();
+    const o = c.createOscillator(), g = c.createGain(), t = c.currentTime;
+    o.type = 'triangle'; o.frequency.value = midiToFreq(m);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.25, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.6);
+    o.connect(g).connect(c.destination); o.start(t); o.stop(t + 1.7);
+  }
+
+  // YIN pitch detection
+  function yin(b, rate){
+    const half = b.length >> 1;
+    const tMin = Math.floor(rate / 1400), tMax = Math.min(half - 1, Math.floor(rate / 38));
+    const d = new Float32Array(tMax + 2);
+    for (let tau = 1; tau <= tMax + 1; tau++) {
+      let s = 0;
+      for (let i = 0; i < half; i++) { const x = b[i] - b[i + tau]; s += x * x; }
+      d[tau] = s;
+    }
+    let run = 0; d[0] = 1;
+    for (let tau = 1; tau <= tMax + 1; tau++) { run += d[tau]; d[tau] = run ? d[tau] * tau / run : 1; }
+    let tau = -1;
+    for (let t = tMin; t <= tMax; t++) {
+      if (d[t] < 0.15) { while (t + 1 <= tMax && d[t + 1] < d[t]) t++; tau = t; break; }
+    }
+    if (tau < 0) return null;
+    const s0 = d[tau - 1], s1 = d[tau], s2 = d[tau + 1], den = 2 * (2 * s1 - s2 - s0);
+    const better = den ? tau + (s2 - s0) / den : tau;
+    return { f: rate / better, conf: 1 - s1 };
+  }
+  const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+
+  function show(midi, cents, f){
+    const abs = Math.abs(cents);
+    app.classList.remove('idle', 'state-good', 'state-off');
+    app.classList.add(abs <= 5 ? 'state-good' : 'state-off');
+    $('note').innerHTML = '';
+    $('note').append(noteName(midi));
+    const sup = document.createElement('sup'); sup.textContent = octave(midi); $('note').append(sup);
+    const r = Math.round(cents);
+    $('cents').textContent = r === 0 ? '±0' : (r > 0 ? '+' + r : '−' + Math.abs(r));
+    $('freq').textContent = f.toFixed(1);
+    $('hint').textContent = abs <= 5 ? 'In tune' : cents < 0 ? 'Flat — tune up' : 'Sharp — tune down';
+    setNeedle(cents);
+    document.querySelectorAll('.str').forEach(b => b.classList.toggle('on', +b.dataset.midi === midi));
+  }
+  function showIdle(text){
+    app.classList.remove('state-good', 'state-off'); app.classList.add('idle');
+    $('note').textContent = '–'; $('cents').textContent = '±0'; $('freq').textContent = '—';
+    $('hint').textContent = text; setNeedle(0);
+    document.querySelectorAll('.str').forEach(b => b.classList.remove('on'));
+  }
+
+  function tick(t){
+    raf = requestAnimationFrame(tick);
+    if (t - lastTick < 45) return;
+    lastTick = t;
+    analyser.getFloatTimeDomainData(buf);
+    let rms = 0; for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
+    rms = Math.sqrt(rms / buf.length);
+    $('level').style.width = Math.min(100, rms * 600) + '%';
+
+    const r = rms > 0.006 ? yin(buf, sr) : null;
+    if (!r || r.conf < 0.85 || r.f < 38 || r.f > 1400) {
+      if (t - lastHeard > 1200) { hist = []; targetMidi = null; showIdle('Listening…'); }
+      return;
+    }
+    lastHeard = t;
+    hist.push(r.f); if (hist.length > 5) hist.shift();
+    const f = median(hist);
+    const n = 69 + 12 * Math.log2(f / a4);
+
+    const list = MODES[mode].strings;
+    const target = list ? list.reduce((best, m) => Math.abs(n - m) < Math.abs(n - best) ? m : best, list[0]) : Math.round(n);
+    const cents = (n - target) * 100;
+    if (target !== targetMidi) { smooth = cents; targetMidi = target; }
+    else smooth += (cents - smooth) * 0.35;
+    show(target, smooth, f);
+  }
+
+  async function lockScreen(){
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  }
+  document.addEventListener('visibilitychange', () => { if (live && document.visibilityState === 'visible') lockScreen(); });
+
+  async function start(){
+    $('msg').textContent = '';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $('msg').textContent = 'The microphone needs a secure (https) address. Open this page from an https link.';
+      return;
+    }
+    try {
+      const c = getCtx(); await c.resume();
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const src = c.createMediaStreamSource(stream);
+      analyser = c.createAnalyser(); analyser.fftSize = 4096; src.connect(analyser);
+      buf = new Float32Array(analyser.fftSize); sr = c.sampleRate;
+      live = true; $('go').textContent = 'Stop'; $('go').classList.add('live');
+      showIdle('Listening…'); lockScreen();
+      raf = requestAnimationFrame(tick);
+    } catch (e) {
+      $('msg').textContent = e && e.name === 'NotAllowedError'
+        ? 'Microphone access is blocked. Allow it in your browser’s site settings, then tap Start again.'
+        : 'Couldn’t open the microphone. Check no other app is using it and try again.';
+    }
+  }
+  function stop(){
+    live = false; cancelAnimationFrame(raf);
+    if (stream) stream.getTracks().forEach(tr => tr.stop());
+    try { wakeLock && wakeLock.release(); } catch {}
+    $('go').textContent = 'Start listening'; $('go').classList.remove('live');
+    $('level').style.width = '0';
+    showIdle('Tap Start and play a note');
+  }
+  $('go').onclick = () => live ? stop() : start();
+})();
+</script>
+</body>
+</html>
