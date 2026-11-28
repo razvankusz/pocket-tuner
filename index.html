@@ -313,8 +313,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
       return;
     }
     try {
-      const c = getCtx(); await c.resume();
+      const c = getCtx(); const resumed = c.resume();
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      await resumed;
       const src = c.createMediaStreamSource(stream);
       analyser = c.createAnalyser(); analyser.fftSize = 4096; src.connect(analyser);
       buf = new Float32Array(analyser.fftSize); sr = c.sampleRate;
@@ -323,7 +324,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
       raf = requestAnimationFrame(tick);
     } catch (e) {
       $('msg').textContent = e && e.name === 'NotAllowedError'
-        ? 'Microphone access is blocked. Allow it in your browser’s site settings, then tap Start again.'
+        ? (/iPhone|iPad|iPod/.test(navigator.userAgent)
+            ? 'Microphone blocked. Open this link in Safari itself (not inside another app), set Settings › Apps › Safari › Microphone to Ask, then reload and tap Start.'
+            : 'Microphone access is blocked. Allow it in your browser’s site settings, then reload and tap Start.')
         : 'Couldn’t open the microphone. Check no other app is using it and try again.';
     }
   }
