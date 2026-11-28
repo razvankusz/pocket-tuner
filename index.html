@@ -331,9 +331,14 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
       return;
     }
     try {
-      const c = getCtx(); const resumed = c.resume();
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
-      await resumed;
+      // Open the audio engine only now, at the mic's own sample rate. iOS Safari otherwise
+      // can run the two at different rates (44.1k vs 48k), which shifts every reading ~1.5 semitones.
+      if (ctx) { try { await ctx.close(); } catch {} ctx = null; }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const micRate = (stream.getAudioTracks()[0].getSettings() || {}).sampleRate;
+      try { ctx = micRate ? new AC({ sampleRate: micRate }) : new AC(); } catch { ctx = new AC(); }
+      const c = ctx; await c.resume();
       const src = c.createMediaStreamSource(stream);
       analyser = c.createAnalyser(); analyser.fftSize = 4096; src.connect(analyser);
       buf = new Float32Array(analyser.fftSize); sr = c.sampleRate;
