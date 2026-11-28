@@ -82,6 +82,8 @@ h1{font-size:17px;font-weight:700;margin:0;letter-spacing:.01em}
 .spacer{flex:1}
 .go{width:100%;padding:16px;border-radius:16px;border:0;background:var(--fg);color:var(--bg);font:700 16px var(--display);cursor:pointer}
 .go.live{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.link-btn{align-self:center;background:none;border:0;color:var(--muted);font:500 13px var(--display);text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:6px}
+.link-btn:disabled{opacity:.5;cursor:default}
 .msg{font-size:13px;color:var(--accent);text-align:center;margin:0;min-height:1em}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -114,6 +116,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   <div class="spacer"></div>
   <div class="level" aria-hidden="true"><i id="level"></i></div>
   <p class="msg" id="msg"></p>
+  <button class="link-btn" id="calib">Calibrate with speaker</button>
   <button class="go" id="go">Start listening</button>
 </main>
 
@@ -216,6 +219,8 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
   // ---------- Audio ----------
   let ctx, stream, analyser, buf, sr, raf, wakeLock, live = false;
+  let rateFix = store.get('rateFix', 1); if (!(rateFix > 0.8 && rateFix < 1.25)) rateFix = 1;
+  let calSamples = null;
   let noise = 0.002, hist = [], smooth = 0, targetMidi = null, lastHeard = 0, lastTick = 0;
 
   function getCtx(){ ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); return ctx; }
@@ -301,7 +306,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     $('level').style.width = Math.min(100, rms * 600) + '%';
 
     noise = rms < noise ? noise * 0.7 + rms * 0.3 : Math.min(0.02, noise * 1.004);
-    const r = rms > Math.max(0.0008, noise * 2.2) ? detect(buf, sr) : null;
+    const raw = rms > Math.max(0.0008, noise * 2.2) ? detect(buf, sr) : null;
+    if (calSamples && raw && raw.conf > 0.85) calSamples.push(raw.f);
+    const r = raw && { f: raw.f * rateFix, conf: raw.conf };
     if (!r || r.conf < 0.78 || r.f < 38 || r.f > 1400) {
       if (t - lastHeard > 2500) { hist = []; targetMidi = null; showIdle('Listening…'); }
       return;
@@ -332,13 +339,10 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     }
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
-      // Open the audio engine only now, at the mic's own sample rate. iOS Safari otherwise
-      // can run the two at different rates (44.1k vs 48k), which shifts every reading ~1.5 semitones.
+      // Open the audio engine after the mic so it starts at the hardware's current rate.
+      // Any remaining mismatch (some iPhones) is measured by "Calibrate with speaker".
       if (ctx) { try { await ctx.close(); } catch {} ctx = null; }
-      const AC = window.AudioContext || window.webkitAudioContext;
-      const micRate = (stream.getAudioTracks()[0].getSettings() || {}).sampleRate;
-      try { ctx = micRate ? new AC({ sampleRate: micRate }) : new AC(); } catch { ctx = new AC(); }
-      const c = ctx; await c.resume();
+      const c = getCtx(); await c.resume();
       const src = c.createMediaStreamSource(stream);
       analyser = c.createAnalyser(); analyser.fftSize = 4096; src.connect(analyser);
       buf = new Float32Array(analyser.fftSize); sr = c.sampleRate;
@@ -362,6 +366,36 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     showIdle('Tap Start and play a note');
   }
   $('go').onclick = () => live ? stop() : start();
+
+  function showFix(){
+    const c = Math.round(1200 * Math.log2(rateFix));
+    $('msg').textContent = c ? `Calibrated: readings corrected by ${c > 0 ? '+' : '−'}${Math.abs(c)} cents.` : '';
+  }
+  showFix();
+
+  $('calib').onclick = async () => {
+    if (!live) { await start(); if (!live) return; }
+    const btn = $('calib'); btn.disabled = true;
+    $('msg').textContent = 'Calibrating… keep the phone still and the room quiet.';
+    const c = getCtx(), t = c.currentTime;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine'; o.frequency.value = 440;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.5, t + 0.05);
+    g.gain.setValueAtTime(0.5, t + 2.4); g.gain.linearRampToValueAtTime(0, t + 2.5);
+    o.connect(g).connect(c.destination); o.start(t); o.stop(t + 2.55);
+    await new Promise(r => setTimeout(r, 500));
+    calSamples = [];
+    await new Promise(r => setTimeout(r, 1800));
+    const got = calSamples; calSamples = null; btn.disabled = false;
+    const near = got.filter(f => f > 330 && f < 590);
+    if (near.length < 8) { $('msg').textContent = 'Couldn’t hear the test tone. Turn the volume up, take off headphones and try again.'; return; }
+    const ratio = 440 / median(near);
+    if (!(ratio > 0.8 && ratio < 1.25)) { $('msg').textContent = 'The test tone came back too far off to trust. Try again somewhere quieter.'; return; }
+    rateFix = Math.abs(1200 * Math.log2(ratio)) < 2 ? 1 : ratio;
+    store.set('rateFix', rateFix); hist = [];
+    showFix();
+    if (rateFix === 1) $('msg').textContent = 'Calibrated: this phone needs no correction.';
+  };
 })();
 </script>
 </body>
