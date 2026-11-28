@@ -251,6 +251,23 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     const better = den ? tau + (s2 - s0) / den : tau;
     return { f: rate / better, conf: 1 - s1 };
   }
+  // Low-pass around the rough pitch so inharmonic overtones (kalimba tines, bells) can't drag the reading.
+  let lpBuf;
+  function lowpass(b, fc, rate){
+    if (!lpBuf || lpBuf.length !== b.length) lpBuf = new Float32Array(b.length);
+    const w = Math.tan(Math.PI * Math.min(fc, rate * 0.45) / rate), q = Math.SQRT1_2, n = 1 / (1 + w / q + w * w);
+    const b0 = w * w * n, b1 = 2 * b0, a1 = 2 * (w * w - 1) * n, a2 = (1 - w / q + w * w) * n;
+    for (let pass = 0; pass < 2; pass++) {
+      const src = pass ? lpBuf : b; let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < b.length; i++) { const x = src[i], y = b0 * x + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; lpBuf[i] = y; }
+    }
+    return lpBuf;
+  }
+  function detect(b, rate){
+    const r = yin(b, rate); if (!r) return null;
+    const r2 = yin(lowpass(b, r.f * 1.8, rate).subarray(b.length >> 2), rate);
+    return r2 && Math.abs(Math.log2(r2.f / r.f)) < 0.6 ? { f: r2.f, conf: r.conf } : r;
+  }
   const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 
   function show(midi, cents, f){
@@ -284,7 +301,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     $('level').style.width = Math.min(100, rms * 600) + '%';
 
     noise = rms < noise ? noise * 0.7 + rms * 0.3 : Math.min(0.02, noise * 1.004);
-    const r = rms > Math.max(0.0008, noise * 2.2) ? yin(buf, sr) : null;
+    const r = rms > Math.max(0.0008, noise * 2.2) ? detect(buf, sr) : null;
     if (!r || r.conf < 0.78 || r.f < 38 || r.f > 1400) {
       if (t - lastHeard > 2500) { hist = []; targetMidi = null; showIdle('Listening…'); }
       return;
